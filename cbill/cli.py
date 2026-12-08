@@ -30,19 +30,28 @@ def _this_month():
     return datetime.now(zone).strftime("%Y-%m")
 
 
+def _years() -> str:
+    return f"{store.EARLIEST.year} to {store.LATEST.year - 1}"
+
+
 def _month_arg(v):
     try:
-        datetime.strptime(v, "%Y-%m")
+        t = datetime.strptime(v, "%Y-%m").replace(tzinfo=timezone.utc)
     except ValueError:
         raise argparse.ArgumentTypeError("months are written YYYY-MM")
+    if not store.ts_ok(t.isoformat()):
+        raise argparse.ArgumentTypeError(f"months run from {_years()}")
     return v
 
 
 def _date_arg(v: str) -> str:
     try:
-        return datetime.strptime(v, "%Y-%m-%d").strftime("%Y-%m-%d")
+        t = datetime.strptime(v, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     except ValueError:
         raise SystemExit(f"Dates are written YYYY-MM-DD, not {v!r}.")
+    if not store.ts_ok(t.isoformat()):
+        raise SystemExit(f"Dates run from {_years()}, not {v!r}.")
+    return t.strftime("%Y-%m-%d")
 
 
 def _ts(s: str | None) -> str:
@@ -56,7 +65,13 @@ def _ts(s: str | None) -> str:
         raise SystemExit(f"Cannot read the time '{s}'. Use YYYY-MM-DD HH:MM.")
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=zone)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    try:
+        out = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    except OverflowError:
+        out = None
+    if not store.ts_ok(out):
+        raise SystemExit(f"The time '{s}' is out of range. Times run from {_years()}.")
+    return out
 
 
 def _yes_no(v):

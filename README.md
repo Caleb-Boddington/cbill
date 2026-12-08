@@ -23,7 +23,7 @@ Needs Claude Code and Python 3.9 or later.
 
 1. Install the command (if `pipx` is missing, run `python3 -m pip install --user pipx` first):
    ```
-   pipx install https://github.com/Caleb-Boddington/cbill/archive/refs/tags/v0.4.0.tar.gz
+   pipx install https://github.com/Caleb-Boddington/cbill/archive/refs/tags/v0.4.1.tar.gz
    ```
 2. Add the hooks and the `/bill` skill to Claude Code (it backs up your settings first):
    ```
@@ -33,6 +33,9 @@ Needs Claude Code and Python 3.9 or later.
    ```
    cbill init --plan max5 --fee 90 --currency GBP --timezone Europe/London --consultant "Your Name"
    ```
+   The plan counts from this month. To bill earlier months on it, add `--from` with the first
+   month you were on it, for example `--from 2026-09`. When your plan changes, run `cbill init`
+   again with the new plan and `--from` the month it changed.
 4. Add a client, with the date they agreed to AI use on their work:
    ```
    cbill client add acme --name "Acme Ltd" --rate 60 --folder ~/work/acme --consent-date 2026-10-01 --consent-ref "engagement letter"
@@ -46,15 +49,35 @@ Windows needs Git Bash, which Claude Code uses. Every command has `--help`.
 
 In Claude Code, `/bill acme` bills the session to Acme from now on (`--whole` for all of it),
 `/bill status` shows today's time, and `cbill note` adds a one-line summary for the pack. A session
-started in a client's folder is tagged by the hook; one from before you installed it comes out
-unassigned, so run `cbill tag acme --session <id> --whole`. For a normal month:
+started in a client's folder is tagged by the hook.
+
+`cbill tag` does the same from a terminal, for any session. A session from before you installed
+cbill, or from a machine without the hooks, comes out unassigned, and the review sheet lists its id:
+
+```
+cbill tag acme --session <id> --whole                  # the whole session
+cbill tag acme --session <id> --at "2026-10-05 14:00"  # from that time on, in your time zone
+cbill tag acme --session <id> --whole --project site   # with an optional project name
+```
+
+A newer tag replaces older ones for the time it covers, so tagging again corrects a mistake.
+For a normal month:
 
 ```
 cbill harvest                       # on every machine you use Claude Code on
 cbill report acme --month 2026-10   # draft pack, time CSV and your review sheet
 ```
 
-Fix what the review sheet lists, read the pack, and send it yourself (reports are in `~/.cbill/reports`).
+`cbill report acme --month 2026-10` writes three files to `~/.cbill/reports` (or to the
+`reports` folder inside `CBILL_HOME`, if you set it):
+
+- `acme-2026-10-pack-DRAFT.md`, the client pack
+- `acme-2026-10-time.csv`, time by day
+- `acme-2026-10-REVIEW-consultant-only.md`, your review sheet
+
+`--out <folder>` puts the pack and the CSV there instead; the review sheet, which can name other
+clients, always stays in `~/.cbill/reports`.
+Fix what the review sheet lists, read the pack, and send it yourself.
 For a client who pays a share of your subscription, first run `cbill paid 2026-10 90 --ref <receipt>`
 and `cbill close-month 2026-10`; closing again needs `--again`, changes shares and means reissuing.
 

@@ -491,6 +491,101 @@ class Security(Base):
         self.assertEqual(run("report", "acme", "--month", "2026-10"), 0)
         self.assertEqual(run("status"), 0)
 
+    EXTREME_TIMES = ("0001-01-01T00:30:00+01:00", "9999-12-31T23:59:59.000Z")
+
+    def assert_reports_run(self):
+        self.assertEqual(run("report", "acme", "--month", "2026-10"), 0)
+        self.assertEqual(run("status"), 0)
+        self.assertEqual(run("close-month", "2026-10"), 0)
+
+    def test_extreme_times_in_a_transcript_are_skipped(self):
+        self.setup_billing()
+        self.one_session("a", "acme")
+        for i, ts in enumerate(self.EXTREME_TIMES + ("2026-10-05T11:00:00",)):
+            sid = f"x{i}"
+            self.write(sid, [human(sid, ts), asst(sid, ts, f"far{i}"),
+                             asst(sid, "2026-10-05T12:00:00.000Z", f"near{i}")])
+            self.tag(sid, "acme")
+        self.assertEqual(self.harvest()["failed"], 0)
+        requests, prompts, _, warnings = engine.load()
+        keys = {r["msg_key"] for r in requests}
+        self.assertEqual(keys, {"a1", "near0", "near1", "near2"})
+        self.assertEqual([p[0] for p in prompts], ["a"])
+        self.assertEqual(warnings.get("bad_timestamp"), 6)
+        self.assert_reports_run()
+
+    def test_extreme_times_in_another_machines_ledger_are_skipped(self):
+        self.setup_billing()
+        self.one_session("a", "acme")
+        self.harvest()
+        peer = sqlite3.connect(store.home() / "ledger-otherbox.sqlite")
+        peer.executescript(store.SCHEMA)
+        for i, ts in enumerate(self.EXTREME_TIMES):
+            peer.execute("INSERT INTO requests (msg_key, session_id, ts, model) VALUES (?, ?, ?, ?)",
+                         (f"far{i}", "a", ts, SONNET))
+            peer.execute("INSERT INTO prompts (uuid, session_id, ts, how) VALUES (?, ?, ?, ?)",
+                         (f"p{i}", "a", ts, "typed"))
+        peer.commit()
+        peer.close()
+        requests, prompts, _, warnings = engine.load()
+        self.assertEqual({r["msg_key"] for r in requests}, {"a1"})
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(warnings.get("bad_timestamp"), 4)
+        self.assert_reports_run()
+
+    def test_extreme_times_typed_into_commands_are_refused(self):
+        self.setup_billing()
+        self.one_session("a", "acme")
+        self.harvest()
+        good = "2026-10-05 10:00"
+        typed = ("0001-01-01 00:10", "9999-12-31 23:30", "0001-01-01T00:30:00+01:00",
+                 "9999-12-31T23:59:59Z")
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in typed:
+                self.assertNotEqual(run("add-time", "acme", "--start", bad, "--end", good), 0, bad)
+                self.assertNotEqual(run("add-time", "acme", "--start", good, "--end", bad), 0, bad)
+                self.assertNotEqual(run("tag", "beta", "--session", "a", "--at", bad), 0, bad)
+            for bad in ("0001-01-01", "9999-12-31"):
+                self.assertNotEqual(run("client", "set", "acme", "--consent-date", bad), 0, bad)
+            for bad in ("0001-01", "9999-12"):
+                self.assertNotEqual(run("report", "acme", "--month", bad), 0, bad)
+                self.assertNotEqual(run("client", "set", "acme", "--from", bad, "--rate", "70"), 0, bad)
+                self.assertNotEqual(run("paid", bad, "90", "--ref", "far-" + bad), 0, bad)
+                self.assertNotEqual(run("close-month", bad), 0, bad)
+                self.assertNotEqual(run("init", "--plan", "max20", "--from", bad), 0, bad)
+        self.assertEqual(store.read_events("manual_time"), [])
+        self.assertEqual([e["data"]["client"] for e in store.read_events("tag")], ["acme"])
+        consent = store.load_json("clients.json", {})["clients"]["acme"]["ai_consent"]["date"]
+        self.assertEqual(consent, "2026-10-01")
+        self.assertEqual(run("add-time", "acme", "--start", good, "--end", "2026-10-05 10:30"), 0)
+        self.assert_reports_run()
+
+    def test_extreme_times_in_another_machines_event_file_are_skipped(self):
+        self.setup_billing()
+        self.one_session("a", "acme")
+        self.harvest()
+        far = self.EXTREME_TIMES
+        entries = [("tag", {"session_id": "a", "client": "beta", "project": None, "source": "manual",
+                            "from_ts": t}) for t in far]
+        entries += [("manual_time", {"client": "acme", "project": None, "start": t,
+                                     "end": "2026-10-05T10:00:00.000Z", "note": "far"}) for t in far]
+        entries += [("manual_time", {"client": "acme", "project": None, "start": "2026-10-05T10:00:00.000Z",
+                                     "end": t, "note": "far"}) for t in far]
+        with open(store.home() / "events-otherbox.jsonl", "w", encoding="utf-8") as f:
+            for seq, (kind, data) in enumerate(entries, 1):
+                f.write(json.dumps({"seq": seq, "ts": "2026-10-06T09:00:00.000Z", "machine": "otherbox",
+                                    "kind": kind, "data": data}) + "\n")
+        try:
+            model = engine.build(store.load_json("config.json", {}), store.read_events())
+            self.assertEqual(model["tags"].at("a", engine.parse_ts("2026-10-05T09:01:00.000Z"))[0], "acme")
+            pack = report.client_pack(report.compute("acme", "2026-10"))
+        except OverflowError as e:
+            self.fail(f"an extreme time stopped the report: {e}")
+        self.assertEqual(model["warnings"].get("bad_timestamp"), 6)
+        self.assertEqual([b for b in model["blocks"] if str(b[4]).startswith("manual:")], [])
+        self.assertNotIn("far", pack)
+        self.assert_reports_run()
+
     def test_session_id_cannot_inject_into_the_shell_file(self):
         env = self.tmp / "env"
         os.environ["CLAUDE_ENV_FILE"] = str(env)
@@ -1186,7 +1281,9 @@ class Guards(Base):
         finally:
             os.umask(old)
         self.assertEqual(victim.read_text(), "precious")
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(path.read_text()), {"hooks": {}})
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
 
 class ExamplePack(Base):

@@ -70,6 +70,24 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+EARLIEST = datetime(2000, 1, 1, tzinfo=timezone.utc)
+LATEST = datetime(9000, 1, 1, tzinfo=timezone.utc)
+
+
+def ts_ok(v) -> bool:
+    """True for an ISO time with a zone, between EARLIEST and LATEST. Anything else is left out, so
+    one odd line never stops a report."""
+    if not isinstance(v, str) or len(v) > 40:
+        return False
+    try:
+        t = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        if t.utcoffset() is None:
+            return False
+        return EARLIEST <= t.astimezone(timezone.utc) < LATEST
+    except (OverflowError, ValueError):
+        return False
+
+
 # ---------- JSON config files ----------
 
 def load_json(name: str, default):

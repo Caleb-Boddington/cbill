@@ -123,7 +123,7 @@ def compute(client, month):
     manual = []
     for e in events:
         d = e["data"]
-        if e["kind"] == "manual_time" and d["client"] == client:
+        if e["kind"] == "manual_time" and d["client"] == client and engine.manual_ok(d):
             a, b = engine.parse_ts(d["start"]), engine.parse_ts(d["end"])
             if engine.month_of(a, zone) == month:
                 manual.append((a, b, d.get("project"), d.get("note", ""), f"manual:{e['machine']}#{e['seq']}"))

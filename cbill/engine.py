@@ -27,6 +27,11 @@ def parse_ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
+def manual_ok(d: dict) -> bool:
+    """A manual time entry whose start and end are usable times."""
+    return store.ts_ok(d.get("start")) and store.ts_ok(d.get("end"))
+
+
 def tz(config):
     """(zone, name, ok). With no time zone data (Windows without the tzdata package) it falls back
     to UTC and says so."""
@@ -77,6 +82,9 @@ def load(events=None):
     for db in store.all_ledgers():
         for r in db.execute("SELECT * FROM requests"):
             r = dict(r)
+            if not store.ts_ok(r["ts"]):
+                warnings["bad_timestamp"] += 1
+                continue
             old = requests.get(r["msg_key"])
             if old is None:
                 requests[r["msg_key"]] = r
@@ -87,6 +95,9 @@ def load(events=None):
         for s in db.execute("SELECT msg_key, session_id FROM sightings"):
             sightings[s["msg_key"]].add(s["session_id"])
         for p in db.execute("SELECT uuid, session_id, ts, how FROM prompts"):
+            if not store.ts_ok(p["ts"]):
+                warnings["bad_timestamp"] += 1
+                continue
             prompt_rows[p["uuid"]][p["session_id"]] = (p["ts"], p["how"])
         for s in db.execute("SELECT * FROM sessions"):
             s = dict(s)
@@ -130,8 +141,13 @@ class Tags:
 
     def __init__(self, events):
         self.by_session = defaultdict(list)
+        self.bad = 0
         for e in events:
             if e["kind"] == "tag":
+                from_ts = e["data"].get("from_ts")
+                if from_ts and not store.ts_ok(from_ts):
+                    self.bad += 1
+                    continue
                 self.by_session[e["data"]["session_id"]].append(e)
         self._cache = {}
 
@@ -184,6 +200,8 @@ def _merge(points, gap, tail):
 def build(config, events):
     requests, prompts, sessions, warnings = load(events)
     tags = Tags(events)
+    if tags.bad:
+        warnings["bad_timestamp"] = warnings.get("bad_timestamp", 0) + tags.bad
     gap = timedelta(minutes=setting(config, "idle_gap_min"))
     tail = timedelta(minutes=setting(config, "reading_min"))
     unattended = timedelta(minutes=setting(config, "unattended_after_min"))
@@ -231,6 +249,9 @@ def build(config, events):
     for e in events:
         if e["kind"] == "manual_time":
             d = e["data"]
+            if not manual_ok(d):
+                warnings["bad_timestamp"] = warnings.get("bad_timestamp", 0) + 1
+                continue
             blocks.append((parse_ts(d["start"]), parse_ts(d["end"]), d["client"], d.get("project"),
                            f"manual:{e['machine']}#{e['seq']}"))
 

@@ -155,13 +155,7 @@ def _dict(v):
 
 
 def _ts_ok(v) -> bool:
-    if not isinstance(v, str) or len(v) > 40:
-        return False
-    try:
-        datetime.fromisoformat(v.replace("Z", "+00:00"))
-        return True
-    except ValueError:
-        return False
+    return store.ts_ok(v)
 
 
 def _request_row(rec, session_id):
